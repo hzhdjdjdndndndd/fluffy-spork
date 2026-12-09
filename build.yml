@@ -1,0 +1,31 @@
+name: Build firmware
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project
+        run: unzip -q esp32_console.zip
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PlatformIO and esptool
+        run: pip install platformio esptool
+      - name: Build
+        working-directory: console
+        run: pio run
+      - name: Make single image
+        working-directory: console
+        run: |
+          B=.pio/build/console
+          BOOT=$(find ~/.platformio -name boot_app0.bin | head -1)
+          python -m esptool --chip esp32s3 merge_bin -o ../firmware_full.bin \
+            --flash_mode qio --flash_freq 80m --flash_size 16MB \
+            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 $BOOT 0x10000 $B/firmware.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: firmware_full.bin
