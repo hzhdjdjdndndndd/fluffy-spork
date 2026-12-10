@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Консоль</title>
+<style>
+:root{--bg:#10141c;--panel:#1a2130;--line:#2c3850;--text:#e6edf7;--dim:#8493ad;--me:#5be3a4;--foe:#ff6b6b;--wall:#3b4a68}
+@media (prefers-color-scheme: light){:root{--bg:#e9edf4;--panel:#fff;--line:#c4cde0;--text:#17203a;--dim:#5a6784;--me:#0b9b63;--foe:#d63a3a;--wall:#7e8db0}}
+*{box-sizing:border-box;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+input{-webkit-user-select:text;user-select:text}   /* иначе в iOS Safari в поле нельзя печатать */
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,sans-serif}
+body{display:flex;flex-direction:column;align-items:center;gap:12px;padding:12px;padding-top:max(12px,env(safe-area-inset-top));padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+body.ingame{padding-bottom:12px}
+main,header,nav{width:100%;max-width:480px}
+header{display:flex;justify-content:space-between;align-items:baseline}
+header h1{margin:0;font-size:20px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+input,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 14px}
+button{cursor:pointer}
+button.sel{border-color:var(--me);box-shadow:inset 0 0 0 1px var(--me)}
+button.primary{background:var(--me);color:#06140d;border-color:var(--me);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+ul{list-style:none;padding:0;margin:10px 0}
+li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.dim{color:var(--dim)}.row{display:flex;gap:8px;align-items:center}.row input{flex:1;min-width:0}
+.hidden{display:none!important}
+nav{display:flex;gap:8px}nav button{flex:1}
+body.ingame nav,body.ingame header{display:none}
+
+/* плеер */
+#now{font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:26px}
+#seek,#vol{width:100%;accent-color:var(--me);padding:0;height:28px;background:none;border:0}
+.times{display:flex;justify-content:space-between;font-size:13px}
+.ctrl{display:flex;justify-content:center;align-items:center;gap:14px;margin:6px 0}
+.ctrl button{width:52px;height:52px;border-radius:50%;padding:0;font-size:20px}
+.ctrl button.big{width:64px;height:64px;font-size:26px}
+.ctrl button.tog{width:42px;height:42px;font-size:16px}
+.vol{display:flex;gap:8px;align-items:center}
+#tracks li{align-items:center;cursor:pointer}
+#tracks li.cur .t{color:var(--me);font-weight:600}
+#tracks .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tracks .sz{font-size:13px;color:var(--dim);white-space:nowrap}
+#tracks .del{padding:4px 9px;font-size:14px;border-radius:6px}
+.bar{height:8px;border-radius:4px;background:var(--bg);border:1px solid var(--line);overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--me);width:0}
+#drop{border:2px dashed var(--line);border-radius:10px;padding:16px;text-align:center;color:var(--dim)}
+#drop.over{border-color:var(--me);color:var(--text)}
+#upstat{font-size:14px;margin-top:8px;word-break:break-word}
+#mini{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
+#mini>div{width:100%;max-width:480px;display:flex;align-items:center;gap:8px}
+#mini .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mini button{width:42px;height:42px;padding:0;border-radius:50%}
+body.ingame #mini{display:none}
+
+/* игра */
+#game{width:100%}
+canvas{display:block;margin:0 auto;width:min(100%,480px);aspect-ratio:1;image-rendering:pixelated;background:#0a0d13;border:1px solid var(--line);border-radius:6px}
+#pad{display:flex;justify-content:space-between;width:100%;max-width:480px;margin:12px auto 0}
+#pad div{display:flex;gap:10px}
+#pad button{width:74px;height:74px;font-size:26px;border-radius:50%;touch-action:none}
+#pad button.on{background:var(--me);color:#06140d}
+</style>
+</head>
+<body>
+<header><h1>🎮 Консоль</h1><span id="conn" class="dim" style="font-size:13px"></span></header>
+<nav><button data-tab="music" class="sel">🎵 Музыка</button><button data-tab="games">🕹 Игры</button></nav>
+
+<main>
+<!-- ================= МУЗЫКА ================= -->
+<section id="tab-music">
+  <div class="panel">
+    <div id="now" class="dim">Выберите трек</div>
+    <input id="seek" type="range" min="0" max="1000" value="0" disabled>
+    <div class="times dim"><span id="tcur">0:00</span><span id="tdur">0:00</span></div>
+    <div class="ctrl">
+      <button class="tog" id="shuf" title="Перемешать">🔀</button>
+      <button id="prev" title="Предыдущий">⏮</button>
+      <button id="play" class="big primary" title="Пуск/пауза">▶</button>
+      <button id="next" title="Следующий">⏭</button>
+      <button class="tog" id="rep" title="Повтор">🔁</button>
+    </div>
+    <div class="vol"><span>🔈</span><input id="vol" type="range" min="0" max="100" value="80"><span>🔊</span></div>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <div class="row" style="justify-content:space-between"><b>Треки</b><span id="count" class="dim"></span></div>
+    <ul id="tracks"></ul>
+    <p id="empty" class="dim hidden" style="margin:6px 0 0">Пока пусто — добавьте музыку ниже.</p>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <div id="drop">
+      <div>Перетащите файлы сюда или</div>
+      <button id="pick" style="margin-top:8px">Выбрать файлы</button>
+      <input id="file" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" class="hidden">
+    </div>
+    <div id="upstat" class="dim"></div>
+    <div class="bar"><i id="space"></i></div>
+    <div id="spacetxt" class="dim" style="font-size:13px;margin-top:4px"></div>
+  </div>
+</section>
+
+<!-- ================= ИГРЫ ================= -->
+<section id="tab-games" class="hidden">
+  <div id="lobby" class="panel">
+    <h2 style="margin:0 0 4px">Arena</h2>
+    <div id="status" class="dim">Подключение…</div>
+    <div id="result" style="margin-top:4px;font-weight:600"></div>
+    <div class="row" id="joinrow" style="margin-top:12px"><input id="name" maxlength="10" placeholder="Ваш ник"><button id="join">Войти</button></div>
+    <div class="row" id="games" style="margin-top:12px"><button data-g="arena" style="flex:1">Arena</button><button data-g="space" style="flex:1">Космос</button></div>
+    <ul id="plist"></ul>
+    <button id="ready" class="primary" style="width:100%" disabled>Готов</button>
+    <p id="hint" class="dim" style="margin:10px 0 0;font-size:14px"></p>
+    <p class="dim" style="margin:6px 0 0;font-size:14px">Игра начнётся, когда готовы все — включая того, кто за консолью (кнопка A на ней).</p>
+  </div>
+  <div id="game" class="hidden">
+    <canvas id="cv" width="240" height="240"></canvas>
+    <div id="pad">
+      <div><button data-k="left">◀</button><button data-k="right">▶</button></div>
+      <div><button data-k="up">▲</button><button data-k="fire">●</button></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<div id="mini" class="hidden"><div>
+  <button id="mprev">⏮</button><button id="mplay" class="primary">▶</button><button id="mnext">⏭</button>
+  <span class="t" id="mtitle"></span>
+</div></div>
+
+<audio id="au" preload="metadata"></audio>
+
+<script>
+const $ = id => document.getElementById(id);
+const store = { get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } },
+                set(k,v){ try { localStorage.setItem(k,v); } catch(e){} } };
+const fmtT = s => { s = Math.max(0, s|0); return (s/60|0) + ':' + String(s%60).padStart(2,'0'); };
+const fmtB = n => n > 1048576 ? (n/1048576).toFixed(1) + ' МБ' : Math.round(n/1024) + ' КБ';
+
+/* ---------- вкладки ---------- */
+let tab = 'music', inGame = false;
+function setTab(t){
+  tab = t;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('sel', b.dataset.tab === t));
+  $('tab-music').classList.toggle('hidden', t !== 'music');
+  $('tab-games').classList.toggle('hidden', t !== 'games');
+  syncMini();
+}
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+/* ================= МУЗЫКА ================= */
+const au = $('au');
+let tracks = [], curId = null, shuffle = false, repeat = 0, seeking = false;   // repeat: 0 нет, 1 все, 2 один
+const curIdx = () => tracks.findIndex(t => t.id === curId);
+
+async function api(url, opt){ const r = await fetch(url, opt); if (!r.ok) throw new Error(await r.text() || r.status); return r; }
+
+async function loadTracks(){
+  try { tracks = await (await api('/api/tracks')).json(); } catch(e){ return; }
+  if (curId && curIdx() < 0) { au.pause(); curId = null; au.removeAttribute('src'); }
+  renderList(); updateNow(); loadInfo();
+}
+async function loadInfo(){
+  try {
+    const i = await (await api('/api/info')).json();
+    const used = i.total - i.free;
+    $('space').style.width = Math.min(100, used / i.total * 100) + '%';
+    $('spacetxt').textContent = 'Занято ' + fmtB(used) + ' из ' + fmtB(i.total) + ' · свободно ' + fmtB(i.free);
+    freeBytes = i.free;
+  } catch(e){}
+}
+let freeBytes = Infinity;
+
+function renderList(){
+  $('count').textContent = tracks.length ? tracks.length + ' шт.' : '';
+  $('empty').classList.toggle('hidden', tracks.length > 0);
+  const ul = $('tracks'); ul.textContent = '';
+  tracks.forEach((t, i) => {
+    const li = document.createElement('li'); if (t.id === curId) li.className = 'cur';
+    const a = document.createElement('span'); a.className = 't'; a.textContent = t.title;
+    const s = document.createElement('span'); s.className = 'sz'; s.textContent = fmtB(t.size);
+    const d = document.createElement('button'); d.className = 'del'; d.textContent = '🗑'; d.title = 'Удалить';
+    d.onclick = async e => {
+      e.stopPropagation();
+      if (!confirm('Удалить «' + t.title + '»?')) return;
+      try { await api('/api/delete?id=' + encodeURIComponent(t.id), { method: 'POST' }); } catch(err){ alert('Не удалось удалить'); }
+      loadTracks();
+    };
+    li.append(a, s, d); li.onclick = () => play(i); ul.append(li);
+  });
+}
+function play(i){
+  if (i < 0 || i >= tracks.length) return;
+  curId = tracks[i].id;
+  au.src = '/stream?id=' + encodeURIComponent(curId);
+  au.play().catch(() => {});
+  renderList(); updateNow(); mediaMeta();
+}
+function step(dir){
+  if (!tracks.length) return;
+  let i = curIdx();
+  if (shuffle && tracks.length > 1) { let j; do { j = Math.random() * tracks.length | 0; } while (j === i); i = j; }
+  else i = (i + dir + tracks.length) % tracks.length;
+  play(i);
+}
+function toggle(){
+  if (!au.src) { if (tracks.length) play(0); return; }
+  au.paused ? au.play().catch(() => {}) : au.pause();
+}
+function updateNow(){
+  const t = tracks[curIdx()];
+  $('now').textContent = t ? t.title : 'Выберите трек';
+  $('now').classList.toggle('dim', !t);
+  $('mtitle').textContent = t ? t.title : '';
+  $('seek').disabled = !t;
+  const icon = au.paused ? '▶' : '⏸';
+  $('play').textContent = icon; $('mplay').textContent = icon;
+  syncMini();
+}
+function syncMini(){ $('mini').classList.toggle('hidden', !(curId && tab === 'games')); }
+
+$('play').onclick = $('mplay').onclick = toggle;
+$('next').onclick = $('mnext').onclick = () => step(1);
+$('prev').onclick = $('mprev').onclick = () => { if (au.currentTime > 3) au.currentTime = 0; else step(-1); };
+$('shuf').onclick = () => { shuffle = !shuffle; $('shuf').classList.toggle('sel', shuffle); };
+$('rep').onclick = () => { repeat = (repeat + 1) % 3; $('rep').textContent = repeat === 2 ? '🔂' : '🔁'; $('rep').classList.toggle('sel', repeat > 0); };
+$('vol').oninput = e => { au.volume = e.target.value / 100; store.set('vol', e.target.value); };
+{ const v = store.get('vol'); if (v !== null) $('vol').value = v; au.volume = $('vol').value / 100; }
+
+au.onplay = au.onpause = updateNow;
+au.onended = () => { if (repeat === 2) { au.currentTime = 0; au.play(); } else if (repeat === 1 || curIdx() < tracks.length - 1 || shuffle) step(1); else updateNow(); };
+au.onerror = () => { if (curId) $('now').textContent = '⚠ Формат не поддерживается браузером'; };
+au.ontimeupdate = () => {
+  $('tcur').textContent = fmtT(au.currentTime);
+  if (isFinite(au.duration)) { $('tdur').textContent = fmtT(au.duration); if (!seeking) $('seek').value = au.currentTime / au.duration * 1000; }
+};
+$('seek').oninput = () => { seeking = true; if (isFinite(au.duration)) $('tcur').textContent = fmtT($('seek').value / 1000 * au.duration); };
+$('seek').onchange = () => { if (isFinite(au.duration)) au.currentTime = $('seek').value / 1000 * au.duration; seeking = false; };
+
+function mediaMeta(){   // кнопки на экране блокировки / в наушниках
+  if (!('mediaSession' in navigator)) return;
+  const t = tracks[curIdx()]; if (!t) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: 'Консоль' });
+  const h = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch(e){} };
+  h('play', toggle); h('pause', toggle); h('nexttrack', () => step(1)); h('previoustrack', () => step(-1));
+  h('seekto', d => { if (d.seekTime != null) au.currentTime = d.seekTime; });
+}
+
+/* ---------- загрузка файлов ---------- */
+const EXT = ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac', 'webm'];
+let uploading = false;
+function uploadOne(file, label){
+  return new Promise(res => {
+    const ext = file.name.split('.').pop().toLowerCase();
+    if (!EXT.includes(ext)) return res('формат .' + ext + ' не поддерживается');
+    if (file.size > freeBytes - 4096) return res('не хватает места');
+    const fd = new FormData(); fd.append('f', file, 'f.' + ext);   // имя ASCII, настоящее название уходит в ?title=
+    const x = new XMLHttpRequest();
+    x.open('POST', '/upload?ext=' + ext + '&title=' + encodeURIComponent(file.name.replace(/\.[^.]+$/, '')));
+    x.upload.onprogress = e => { if (e.lengthComputable) $('upstat').textContent = label + ' — ' + Math.round(e.loaded / e.total * 100) + '%'; };
+    x.onload = () => res(x.status < 300 ? null : (x.responseText || 'ошибка ' + x.status));
+    x.onerror = () => res('нет связи с консолью');
+    x.send(fd);
+  });
+}
+async function uploadFiles(list){
+  if (uploading) return; uploading = true;
+  const files = [...list]; const errs = [];
+  for (let i = 0; i < files.length; i++) {
+    const err = await uploadOne(files[i], '(' + (i + 1) + '/' + files.length + ') ' + files[i].name);
+    if (err) errs.push(files[i].name + ': ' + err);
+    await loadInfo();
+  }
+  $('upstat').textContent = errs.length ? '⚠ ' + errs.join('; ') : '✔ Готово';
+  uploading = false; $('file').value = ''; loadTracks();
+}
+$('pick').onclick = () => $('file').click();
+$('file').onchange = e => uploadFiles(e.target.files);
+const drop = $('drop');
+['dragenter', 'dragover'].forEach(n => drop.addEventListener(n, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(n => drop.addEventListener(n, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => uploadFiles(e.dataTransfer.files));
+
+/* ================= ИГРЫ (прототип, подключён к консоли) ================= */
+const cv = $('cv'), ctx = cv.getContext('2d');
+let ws, myId = null, ready = false, joined = false, walls = [], state = null, keys = new Set(), game = 'arena', goal = 10;
+const HINTS = { arena: 'Арена со стенами. Победа: 10 попаданий.', space: 'Космос: экран замкнут, летают астероиды. Малые дают больше очков (1-3), игрок 5. Победа: 30 очков.' };
+const stars = Array.from({ length: 40 }, (_, i) => [(i * 97) % 240, (i * 53 + 17) % 240]);
+
+function connect(){
+  ws = new WebSocket('ws://' + location.host + '/ws');
+  ws.onopen = () => { $('status').textContent = 'Подключено'; $('conn').textContent = '● на связи'; };
+  ws.onclose = () => {
+    $('status').textContent = 'Нет связи, повтор через 2 с'; $('conn').textContent = '○ нет связи';
+    myId = null; joined = false; state = null; showGame(false); updateLobbyControls();
+    setTimeout(connect, 2000);
+  };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'welcome') myId = m.id;
+    else if (m.t === 'lobby') renderLobby(m);
+    else if (m.t === 'start') { walls = m.walls; game = m.game; goal = m.goal; state = null; keys.clear(); $('result').textContent = ''; showGame(true); }
+    else if (m.t === 'state') state = m;
+    else if (m.t === 'winner') { $('result').textContent = '🏆 Победил ' + m.name; }
+    else if (m.t === 'end') { showGame(false); ready = false; $('ready').textContent = 'Готов'; }
+  };
+}
+const send = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+function showGame(on){
+  inGame = on;
+  $('game').classList.toggle('hidden', !on); $('lobby').classList.toggle('hidden', on);
+  document.body.classList.toggle('ingame', on);
+  if (on) { setTab('games'); window.scrollTo(0, 0); }
+}
+function updateLobbyControls(){
+  $('joinrow').classList.toggle('hidden', joined);
+  $('ready').disabled = !joined;
+}
+function renderLobby(m){
+  $('hint').textContent = HINTS[m.game] + ' Клавиши на ПК: ← → поворот, ↑ вперёд, пробел огонь.';
+  document.querySelectorAll('#games button').forEach(b => b.classList.toggle('sel', b.dataset.g === m.game));
+  const me = m.players.find(p => p.id === myId);
+  joined = !!me;
+  if (me) { ready = me.ready; $('ready').textContent = ready ? 'Не готов' : 'Готов'; }
+  updateLobbyControls();
+  $('plist').innerHTML = m.players.map(p =>
+    `<li><span>${p.name.replace(/&/g,'&amp;').replace(/</g,'&lt;')}${p.id === myId ? ' (вы)' : ''}</span><span class="dim">${p.ready ? 'готов' : 'ждёт'}</span></li>`).join('');
+}
+document.querySelectorAll('#games button').forEach(b => b.onclick = () => send({ t: 'game', v: b.dataset.g }));
+function doJoin(){
+  const n = $('name').value.trim(); store.set('nick', n);
+  send({ t: 'join', name: n });
+}
+$('join').onclick = doJoin;
+$('name').onkeydown = e => { if (e.key === 'Enter') doJoin(); };
+{ const n = store.get('nick'); if (n) $('name').value = n; }
+$('ready').onclick = () => { ready = !ready; $('ready').textContent = ready ? 'Не готов' : 'Готов'; send({ t: 'ready', v: ready }); };
+
+// ввод: клавиатура и экранные кнопки
+const map = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ' ': 'fire' };
+function setKey(k, on){ const had = keys.has(k); on ? keys.add(k) : keys.delete(k); if (had !== on) send({ t: 'input', keys: [...keys] }); }
+addEventListener('keydown', e => { if (inGame && map[e.key]) { e.preventDefault(); setKey(map[e.key], true); } });
+addEventListener('keyup', e => { if (map[e.key]) setKey(map[e.key], false); });
+addEventListener('blur', () => { [...keys].forEach(k => setKey(k, false)); });
+document.querySelectorAll('#pad button').forEach(b => {
+  const k = b.dataset.k;
+  const on = e => { e.preventDefault(); b.classList.add('on'); setKey(k, true); };
+  const off = e => { e.preventDefault(); b.classList.remove('on'); setKey(k, false); };
+  b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off);
+  b.addEventListener('pointerleave', off); b.addEventListener('pointercancel', off);
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+
+// отрисовка 240x240
+const cs = {};
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function readColors(){ ['--dim', '--wall', '--me', '--foe', '--text'].forEach(n => cs[n] = css(n)); }
+readColors(); matchMedia('(prefers-color-scheme: light)').addEventListener('change', readColors);
+function draw(){
+  requestAnimationFrame(draw);
+  if (!inGame) return;
+  ctx.clearRect(0, 0, 240, 240);
+  if (game === 'space') { ctx.fillStyle = cs['--dim']; stars.forEach(([x, y]) => ctx.fillRect(x, y, 1, 1)); }
+  ctx.fillStyle = cs['--wall']; walls.forEach(([x, y, w, h]) => ctx.fillRect(x, y, w, h));
+  if (state && state.rocks) {
+    ctx.strokeStyle = cs['--wall']; ctx.lineWidth = 1.5;
+    state.rocks.forEach(a => {
+      ctx.beginPath();
+      for (let i = 0; i < 9; i++) {
+        const rr = a.r * (0.75 + 0.25 * Math.abs(Math.sin(a.id * 7.3 + i * 2.1))), t = i / 9 * 6.283;
+        i ? ctx.lineTo(a.x + Math.cos(t) * rr, a.y + Math.sin(t) * rr) : ctx.moveTo(a.x + Math.cos(t) * rr, a.y + Math.sin(t) * rr);
+      }
+      ctx.closePath(); ctx.stroke();
+    });
+  }
+  if (state) {
+    ctx.fillStyle = '#ffd166'; state.bullets.forEach(b => ctx.fillRect(b.x - 1, b.y - 1, 3, 3));
+    state.players.forEach(p => {
+      if (p.hp <= 0) return;
+      const c = p.id === myId ? cs['--me'] : cs['--foe'];
+      ctx.globalAlpha = p.i && (Date.now() >> 7) % 2 ? 0.35 : 1;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a);
+      ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-6, 6); ctx.lineTo(-6, -6); ctx.closePath(); ctx.fill();
+      ctx.restore(); ctx.globalAlpha = 1;
+      ctx.fillStyle = '#000'; ctx.fillRect(p.x - 9, p.y - 14, 18, 3);
+      ctx.fillStyle = c; ctx.fillRect(p.x - 9, p.y - 14, 18 * p.hp / 100, 3);
+    });
+    ctx.fillStyle = cs['--text']; ctx.font = '8px monospace';
+    state.players.forEach((p, i) => ctx.fillText(p.n + ' ' + p.k, 4, 10 + i * 9));
+    ctx.textAlign = 'right'; ctx.fillText('до ' + goal, 236, 10); ctx.textAlign = 'left';
+  }
+}
+
+updateLobbyControls();
+connect(); draw(); loadTracks();
+</script>
+</body>
+</html>
