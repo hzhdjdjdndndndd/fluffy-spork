@@ -7,25 +7,49 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack project
-        run: unzip -q esp32_console.zip
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install PlatformIO and esptool
         run: pip install platformio esptool
-      - name: Build
+
+      - name: Build (real board)
         working-directory: console
-        run: pio run
-      - name: Make single image
+        run: pio run -e console
+      - name: Build (QEMU test)
+        working-directory: console
+        run: pio run -e qemu
+
+      - name: Make single images
         working-directory: console
         run: |
-          B=.pio/build/console
           BOOT=$(find ~/.platformio -name boot_app0.bin | head -1)
-          python -m esptool --chip esp32s3 merge_bin -o ../firmware_full.bin \
-            --flash_mode qio --flash_freq 80m --flash_size 16MB \
-            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 $BOOT 0x10000 $B/firmware.bin
+          for E in console qemu; do
+            B=.pio/build/$E
+            python -m esptool --chip esp32s3 merge_bin -o ../firmware_$E.bin \
+              --flash_mode keep --flash_freq keep --flash_size keep --fill-flash-size 16MB \
+              0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 $BOOT 0x10000 $B/firmware.bin
+          done
+
+      - name: Run in QEMU
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+          gh release download esp-develop-9.2.2-20260417 -R espressif/qemu -p 'qemu-xtensa-softmmu-*x86_64-linux-gnu.tar.xz'
+          mkdir qemu && tar -xf qemu-xtensa-softmmu-*.tar.xz -C qemu
+          Q=$(find qemu -name qemu-system-xtensa -type f | head -1)
+          timeout 120 $Q -nographic -machine esp32s3 \
+            -drive file=firmware_qemu.bin,if=mtd,format=raw -serial mon:stdio | tee qemu.log || true
+          echo "---- результат ----"
+          grep '\[QEMU\]' qemu.log || echo "строк [QEMU] нет — смотрите qemu.log"
+
       - uses: actions/upload-artifact@v4
         with:
           name: firmware
-          path: firmware_full.bin
+          path: |
+            firmware_console.bin
+            firmware_qemu.bin
+            qemu.log
