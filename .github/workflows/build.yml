@@ -1,45 +1,150 @@
-name: Build from zip
+name: Build all
 on:
   push:
-    paths: ['*.zip', '.github/workflows/build-from-zip.yml']
+  pull_request:
   workflow_dispatch:
 jobs:
-  firmware:
+  tests:
+    name: Тесты (на компьютере, без железа)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: console
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack
-        run: unzip -q esp32_console.zip -d src
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - run: pip install platformio esptool
-      - name: Build
-        working-directory: src/console
+      - name: Игровая логика (боты проходят оба режима)
         run: |
-          pio run -e console
-          B=.pio/build/console
-          BOOT=$(find ~/.platformio -name boot_app0.bin | head -1)
-          python -m esptool --chip esp32s3 merge_bin -o ../firmware_console.bin \
-            --flash_mode keep --flash_freq keep --flash_size keep \
-            0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 $BOOT 0x10000 $B/firmware.bin
+          g++ -std=c++17 -Isrc test/host_test.cpp src/game.cpp -o /tmp/host_test
+          /tmp/host_test
+      - name: Мини-игры (Pong, Tanks, Wolf, Racing)
+        run: |
+          g++ -std=gnu++11 -O1 -Wall -Wextra -Isrc test/mini_test.cpp -o /tmp/mini_test
+          /tmp/mini_test /tmp
+      - name: Синтезатор звуков
+        run: |
+          g++ -std=gnu++11 -O1 -Wall -Wextra -Isrc test/synth_test.cpp src/synth.cpp -o /tmp/synth_test
+          /tmp/synth_test /tmp
+      - name: Doom, раскладка и масштаб ввода
+        run: |
+          g++ -std=gnu++11 -Isrc -Ilib/doomgeneric/src test/doom_input_test.cpp -o /tmp/doom_input_test
+          /tmp/doom_input_test
+      - name: Doom, движок и порт (скриптовый игрок)
+        run: bash test/doom_host.sh doom/doom1.wad /tmp/doom_shots
       - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-output
+          path: |
+            /tmp/doom_shots
+            /tmp/*.ppm
+          if-no-files-found: ignore
+
+  build:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('console/platformio.ini') }}
+      - name: Install PlatformIO and esptool
+        run: pip install platformio esptool
+
+      - name: Build (real board)
+        working-directory: console
+        run: pio run -e console
+      - name: Размер прошивки (должна влезать в раздел app)
+        working-directory: console
+        run: pio run -e console -t size
+      - name: Прошивка должна влезать в раздел factory (partitions.csv)
+        working-directory: console
+        run: |
+          # pio проверяет размер по board_upload.maximum_size (16 МБ), а не по разделу — сверяем сами
+          LIMIT=$((0x680000))
+          SIZE=$(stat -c %s .pio/build/console/firmware.bin)
+          echo "firmware.bin: $SIZE байт из $LIMIT (свободно $((LIMIT - SIZE)))"
+          [ "$SIZE" -le "$LIMIT" ] || { echo "::error::Прошивка больше раздела factory"; exit 1; }
+      - name: Build (QEMU test)
+        working-directory: console
+        run: pio run -e qemu
+
+      - name: Make single images
+        working-directory: console
+        run: |
+          BOOT=$(find ~/.platformio -name boot_app0.bin | head -1)
+          for E in console qemu; do
+            B=.pio/build/$E
+            python -m esptool --chip esp32s3 merge_bin -o ../firmware_$E.bin \
+              --flash_mode keep --flash_freq keep --flash_size keep --fill-flash-size 16MB \
+              0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 $BOOT 0x10000 $B/firmware.bin
+          done
+
+      - name: Установка QEMU (Espressif)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+          PAT='qemu-xtensa-softmmu-*x86_64-linux-gnu.tar.xz'
+          # сначала проверенная версия, если её нет — самая свежая
+          gh release download esp-develop-9.2.2-20260417 -R espressif/qemu -p "$PAT" \
+            || gh release download -R espressif/qemu -p "$PAT"
+          mkdir qemu && tar -xf qemu-xtensa-softmmu-*.tar.xz -C qemu
+          find qemu -name qemu-system-xtensa -type f | head -1 | tee qemu_path.txt
+          test -s qemu_path.txt
+      - name: Проверка в QEMU (загрузка, 4 мини-игры, утечки памяти)
+        run: |
+          Q=$(cat qemu_path.txt)
+          python3 console/test/qemu_check.py --timeout 300 --rounds 2 --log qemu.log -- \
+            "$Q" -nographic -no-reboot -machine esp32s3 \
+            -drive file=firmware_qemu.bin,if=mtd,format=raw -serial mon:stdio
+
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: firmware
           path: |
-            src/firmware_console.bin
-            src/game_pad.html
+            firmware_console.bin
+            firmware_qemu.bin
+            qemu.log
+
   apk:
+    name: Android APK (Doom на 2 телефонах)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack
-        run: unzip -q esp32_console.zip -d src
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
-      - run: gradle -p src/android assembleDebug
+      - name: Принять лицензии Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Найти папку Android-проекта
+        id: where
+        run: |
+          S=$(find . -name settings.gradle -path '*android*' -not -path '*/node_modules/*' | head -1)
+          [ -n "$S" ] || { echo "::error::settings.gradle не найден"; find . -maxdepth 3 -type d | head -50; exit 1; }
+          D=$(dirname "$S")
+          echo "Android-проект: $D"
+          echo "dir=$D" >> "$GITHUB_OUTPUT"
+          ls "$D/../console/doom" || { echo "::error::console/doom/doom1.wad рядом с android/ не найден (APK берёт WAD оттуда)"; exit 1; }
+      - name: Сборка APK
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle -p "${{ steps.where.outputs.dir }}" assembleDebug --stacktrace --console=plain 2>&1 | tee build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apk-build-log
+          path: build.log
       - uses: actions/upload-artifact@v4
         with:
           name: console-cast-apk
-          path: src/android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.where.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
