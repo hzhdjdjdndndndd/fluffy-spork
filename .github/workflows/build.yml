@@ -12,6 +12,23 @@ jobs:
         working-directory: console
     steps:
       - uses: actions/checkout@v4
+      - name: Распаковать проект из .zip (если он лежит в корне репозитория)
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
+          if [ -n "$Z" ]; then
+            echo "Архив: $Z"
+            rm -rf /tmp/unz && mkdir /tmp/unz && unzip -q -o "$Z" -d /tmp/unz
+            P=$(find /tmp/unz -name platformio.ini -not -path '*/lib/*' | head -1)
+            [ -n "$P" ] || { echo "::error::В архиве нет console/platformio.ini"; exit 1; }
+            cp -a "$(dirname "$(dirname "$P")")"/. .
+          fi
+          MISS=
+          for f in console/platformio.ini console/test/doom_input_test.cpp console/doom/doom1.wad android/settings.gradle; do
+            [ -e "$f" ] || { echo "::error::Нет файла $f. Загрузка папок через сайт GitHub теряет файлы (лимит ~100 за раз): залейте проект одним .zip в корень репозитория"; MISS=1; }
+          done
+          [ -z "$MISS" ]
       - name: Игровая логика (боты проходят оба режима)
         run: |
           g++ -std=c++17 -Isrc test/host_test.cpp src/game.cpp -o /tmp/host_test
@@ -45,6 +62,23 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Распаковать проект из .zip (если он лежит в корне репозитория)
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
+          if [ -n "$Z" ]; then
+            echo "Архив: $Z"
+            rm -rf /tmp/unz && mkdir /tmp/unz && unzip -q -o "$Z" -d /tmp/unz
+            P=$(find /tmp/unz -name platformio.ini -not -path '*/lib/*' | head -1)
+            [ -n "$P" ] || { echo "::error::В архиве нет console/platformio.ini"; exit 1; }
+            cp -a "$(dirname "$(dirname "$P")")"/. .
+          fi
+          MISS=
+          for f in console/platformio.ini console/test/doom_input_test.cpp console/doom/doom1.wad android/settings.gradle; do
+            [ -e "$f" ] || { echo "::error::Нет файла $f. Загрузка папок через сайт GitHub теряет файлы (лимит ~100 за раз): залейте проект одним .zip в корень репозитория"; MISS=1; }
+          done
+          [ -z "$MISS" ]
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -119,6 +153,23 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Распаковать проект из .zip (если он лежит в корне репозитория)
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
+          if [ -n "$Z" ]; then
+            echo "Архив: $Z"
+            rm -rf /tmp/unz && mkdir /tmp/unz && unzip -q -o "$Z" -d /tmp/unz
+            P=$(find /tmp/unz -name platformio.ini -not -path '*/lib/*' | head -1)
+            [ -n "$P" ] || { echo "::error::В архиве нет console/platformio.ini"; exit 1; }
+            cp -a "$(dirname "$(dirname "$P")")"/. .
+          fi
+          MISS=
+          for f in console/platformio.ini console/test/doom_input_test.cpp console/doom/doom1.wad android/settings.gradle; do
+            [ -e "$f" ] || { echo "::error::Нет файла $f. Загрузка папок через сайт GitHub теряет файлы (лимит ~100 за раз): залейте проект одним .zip в корень репозитория"; MISS=1; }
+          done
+          [ -z "$MISS" ]
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
