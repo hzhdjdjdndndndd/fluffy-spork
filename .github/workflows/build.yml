@@ -193,11 +193,15 @@ jobs:
       - name: Сборка APK
         shell: bash
         run: |
-          set -o pipefail
-          # скачивание зависимостей иногда падает из-за лимитов Maven (429): повторяем до 3 раз
+          set +e; set -o pipefail
+          # повторяем только при сетевых сбоях (429 и т.п.), ошибки компиляции — сразу красные
           for i in 1 2 3; do
-            gradle -p "${{ steps.where.outputs.dir }}" assembleDebug --stacktrace --console=plain 2>&1 | tee -a build.log && exit 0
-            echo "Попытка $i не удалась, повтор через 30 с"; sleep 30
+            gradle -p "${{ steps.where.outputs.dir }}" assembleDebug --stacktrace --console=plain 2>&1 | tee attempt.log
+            RC=${PIPESTATUS[0]}
+            cat attempt.log >> build.log
+            [ "$RC" -eq 0 ] && exit 0
+            grep -qE "status code 429|Could not (GET|HEAD)|Could not resolve|timed out|Connection reset" attempt.log || exit "$RC"
+            echo "Сетевой сбой, попытка $i из 3; повтор через 30 с"; sleep 30
           done
           exit 1
       - uses: actions/upload-artifact@v4
