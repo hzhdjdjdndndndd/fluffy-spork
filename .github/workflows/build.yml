@@ -41,6 +41,11 @@ jobs:
         run: |
           g++ -std=gnu++11 -O1 -Wall -Wextra -Isrc test/synth_test.cpp src/synth.cpp -o /tmp/synth_test
           /tmp/synth_test /tmp
+      - name: Раздельная компоновка (как на плате, ловит extern и anonymous namespace)
+        run: |
+          g++ -std=gnu++11 -Isrc -c src/minigames.cpp -o /tmp/mg.o
+          printf '#include "minigames.h"\nint main(){ mini::netPong = 1; return mini::solo(0).over(); }\n' > /tmp/linkt.cpp
+          g++ -std=gnu++11 -Isrc /tmp/linkt.cpp /tmp/mg.o -o /tmp/linkt
       - name: Doom, раскладка и масштаб ввода
         run: |
           g++ -std=gnu++11 -Isrc -Ilib/doomgeneric/src test/doom_input_test.cpp -o /tmp/doom_input_test
@@ -189,7 +194,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          gradle -p "${{ steps.where.outputs.dir }}" assembleDebug --stacktrace --console=plain 2>&1 | tee build.log
+          # скачивание зависимостей иногда падает из-за лимитов Maven (429): повторяем до 3 раз
+          for i in 1 2 3; do
+            gradle -p "${{ steps.where.outputs.dir }}" assembleDebug --stacktrace --console=plain 2>&1 | tee -a build.log && exit 0
+            echo "Попытка $i не удалась, повтор через 30 с"; sleep 30
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
