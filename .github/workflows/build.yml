@@ -1,5 +1,6 @@
 
 name: Build all
+
 on:
   push:
   pull_request:
@@ -15,30 +16,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Распаковать проект из .zip (если он лежит в корне репозитория)
+      - name: Распаковать проект из .zip
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
           Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
           if [ -n "$Z" ]; then
             echo "Архив: $Z"
-            rm -rf /tmp/unz && mkdir /tmp/unz && unzip -q -o "$Z" -d /tmp/unz
+            rm -rf /tmp/unz && mkdir /tmp/unz
+            unzip -q -o "$Z" -d /tmp/unz
             P=$(find /tmp/unz -name platformio.ini -not -path '*/lib/*' | head -1)
             [ -n "$P" ] || { echo "::error::В архиве нет console/platformio.ini"; exit 1; }
             cp -a "$(dirname "$(dirname "$P")")"/. .
           fi
+
           MISS=
           for f in console/platformio.ini console/test/doom_input_test.cpp console/doom/doom1.wad android/settings.gradle; do
-            [ -e "$f" ] || { echo "::error::Нет файла $f. Загрузка папок через сайт GitHub теряет файлы (лимит ~100 за раз): залейте проект одним .zip в корень репозитория"; MISS=1; }
+            [ -e "$f" ] || {
+              echo "::error::Нет файла $f"
+              MISS=1
+            }
           done
           [ -z "$MISS" ]
 
-      - name: Игровая логика (боты проходят оба режима)
+      - name: Игровая логика
         run: |
           g++ -std=c++17 -Isrc test/host_test.cpp src/game.cpp -o /tmp/host_test
           /tmp/host_test
 
-      - name: Мини-игры (Pong, Tanks, Wolf, Racing)
+      - name: Мини-игры
         run: |
           g++ -std=gnu++11 -O1 -Wall -Wextra -Isrc test/mini_test.cpp -o /tmp/mini_test
           /tmp/mini_test /tmp
@@ -48,7 +54,7 @@ jobs:
           g++ -std=gnu++11 -O1 -Wall -Wextra -Isrc test/synth_test.cpp src/synth.cpp -o /tmp/synth_test
           /tmp/synth_test /tmp
 
-      - name: Раздельная компоновка (как на плате, ловит extern и anonymous namespace)
+      - name: Раздельная компоновка
         run: |
           g++ -std=gnu++11 -Isrc -c src/minigames.cpp -o /tmp/mg.o
           printf '#include "minigames.h"\nint main(){ mini::netPong = 1; return mini::solo(0).over(); }\n' > /tmp/linkt.cpp
@@ -59,7 +65,7 @@ jobs:
           g++ -std=gnu++11 -Isrc -Ilib/doomgeneric/src test/doom_input_test.cpp -o /tmp/doom_input_test
           /tmp/doom_input_test
 
-      - name: Doom, движок и порт (скриптовый игрок)
+      - name: Doom, движок и порт
         run: bash test/doom_host.sh doom/doom1.wad /tmp/doom_shots
 
       - uses: actions/upload-artifact@v4
@@ -75,24 +81,30 @@ jobs:
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Распаковать проект из .zip (если он лежит в корне репозитория)
+      - name: Распаковать проект из .zip
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
           Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
           if [ -n "$Z" ]; then
             echo "Архив: $Z"
-            rm -rf /tmp/unz && mkdir /tmp/unz && unzip -q -o "$Z" -d /tmp/unz
+            rm -rf /tmp/unz && mkdir /tmp/unz
+            unzip -q -o "$Z" -d /tmp/unz
             P=$(find /tmp/unz -name platformio.ini -not -path '*/lib/*' | head -1)
             [ -n "$P" ] || { echo "::error::В архиве нет console/platformio.ini"; exit 1; }
             cp -a "$(dirname "$(dirname "$P")")"/. .
           fi
+
           MISS=
           for f in console/platformio.ini console/test/doom_input_test.cpp console/doom/doom1.wad android/settings.gradle; do
-            [ -e "$f" ] || { echo "::error::Нет файла $f. Загрузка папок через сайт GitHub теряет файлы (лимит ~100 за раз): залейте проект одним .zip в корень репозитория"; MISS=1; }
+            [ -e "$f" ] || {
+              echo "::error::Нет файла $f"
+              MISS=1
+            }
           done
           [ -z "$MISS" ]
 
@@ -112,17 +124,53 @@ jobs:
         working-directory: console
         run: pio run -e console
 
-      - name: Размер прошивки (должна влезать в раздел app)
+      - name: Размер прошивки
         working-directory: console
         run: pio run -e console -t size
 
-      - name: Прошивка должна влезать в раздел factory (partitions.csv)
+      - name: Проверка размера раздела factory
         working-directory: console
         run: |
           LIMIT=$((0x680000))
           SIZE=$(stat -c %s .pio/build/console/firmware.bin)
-          echo "firmware.bin: $SIZE байт из $LIMIT (свободно $((LIMIT - SIZE)))"
-          [ "$SIZE" -le "$LIMIT" ] || { echo "::error::Прошивка больше раздела factory"; exit 1; }
+          echo "firmware.bin: $SIZE байт из $LIMIT"
+          [ "$SIZE" -le "$LIMIT" ] || {
+            echo "::error::Прошивка больше раздела factory"
+            exit 1
+          }
+
+      # Расшифровка аварии ESP32-S3
+      - name: Расшифровка ошибки ESP32
+        if: always()
+        working-directory: console
+        run: |
+          ELF=".pio/build/console/firmware.elf"
+          TOOL=$(find ~/.platformio -type f \
+            -name xtensa-esp32s3-elf-addr2line | head -1)
+
+          if [ ! -f "$ELF" ]; then
+            echo "ELF не найден" > ../backtrace.txt
+            exit 0
+          fi
+
+          if [ -z "$TOOL" ]; then
+            echo "addr2line не найден" > ../backtrace.txt
+            exit 0
+          fi
+
+          echo "ESP32-S3 Backtrace" > ../backtrace.txt
+          echo "=================" >> ../backtrace.txt
+
+          "$TOOL" -pfiaC \
+            -e "$ELF" \
+            0x42020649 \
+            0x42020646 \
+            0x42020a69 \
+            0x4200ad71 \
+            0x4204a44e \
+            >> ../backtrace.txt
+
+          echo "Расшифровка завершена"
 
       - name: Build (QEMU test)
         working-directory: console
@@ -132,41 +180,66 @@ jobs:
         working-directory: console
         run: |
           BOOT=$(find ~/.platformio -name boot_app0.bin | head -1)
+
           for E in console qemu; do
             B=.pio/build/$E
-            python -m esptool --chip esp32s3 merge_bin -o ../firmware_$E.bin \
-              --flash_mode keep --flash_freq keep --flash_size keep --fill-flash-size 16MB \
-              0x0 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 $BOOT 0x10000 $B/firmware.bin
+
+            python -m esptool --chip esp32s3 merge_bin \
+              -o ../firmware_$E.bin \
+              --flash_mode keep \
+              --flash_freq keep \
+              --flash_size keep \
+              --fill-flash-size 16MB \
+              0x0 $B/bootloader.bin \
+              0x8000 $B/partitions.bin \
+              0xe000 $BOOT \
+              0x10000 $B/firmware.bin
           done
 
-      - name: Установка QEMU (Espressif)
+      - name: Установка QEMU
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+          sudo apt-get install -y -qq \
+            libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+
           PAT='qemu-xtensa-softmmu-*x86_64-linux-gnu.tar.xz'
-          gh release download esp-develop-9.2.2-20260417 -R espressif/qemu -p "$PAT" \
+
+          gh release download esp-develop-9.2.2-20260417 \
+            -R espressif/qemu -p "$PAT" \
             || gh release download -R espressif/qemu -p "$PAT"
-          mkdir qemu && tar -xf qemu-xtensa-softmmu-*.tar.xz -C qemu
+
+          mkdir qemu
+          tar -xf qemu-xtensa-softmmu-*.tar.xz -C qemu
+
           find qemu -name qemu-system-xtensa -type f | head -1 | tee qemu_path.txt
           test -s qemu_path.txt
 
-      - name: Проверка в QEMU (загрузка, 4 мини-игры, утечки памяти)
+      - name: Проверка в QEMU
         run: |
           Q=$(cat qemu_path.txt)
-          python3 console/test/qemu_check.py --timeout 300 --rounds 2 --log qemu.log -- \
-            "$Q" -nographic -no-reboot -machine esp32s3 \
-            -drive file=firmware_qemu.bin,if=mtd,format=raw -serial mon:stdio
 
-      - uses: actions/upload-artifact@v4
+          python3 console/test/qemu_check.py \
+            --timeout 300 \
+            --rounds 2 \
+            --log qemu.log \
+            -- "$Q" \
+            -nographic \
+            -no-reboot \
+            -machine esp32s3 \
+            -drive file=firmware_qemu.bin,if=mtd,format=raw \
+            -serial mon:stdio
+
+      - name: Загрузка артефактов прошивки и диагностики
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: firmware
           path: |
             firmware_console.bin
             firmware_qemu.bin
-            console/.pio/build/console/firmware.elf
+            backtrace.txt
             qemu.log
           if-no-files-found: warn
 
@@ -174,24 +247,36 @@ jobs:
     name: Android APK (Doom на 2 телефонах)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Распаковать проект из .zip (если он лежит в корне репозитория)
+      - name: Распаковать проект из .zip
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
           Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
+
           if [ -n "$Z" ]; then
             echo "Архив: $Z"
-            rm -rf /tmp/unz && mkdir /tmp/unz && unzip -q -o "$Z" -d /tmp/unz
+            rm -rf /tmp/unz && mkdir /tmp/unz
+            unzip -q -o "$Z" -d /tmp/unz
+
             P=$(find /tmp/unz -name platformio.ini -not -path '*/lib/*' | head -1)
-            [ -n "$P" ] || { echo "::error::В архиве нет console/platformio.ini"; exit 1; }
+            [ -n "$P" ] || {
+              echo "::error::В архиве нет console/platformio.ini"
+              exit 1
+            }
+
             cp -a "$(dirname "$(dirname "$P")")"/. .
           fi
+
           MISS=
           for f in console/platformio.ini console/test/doom_input_test.cpp console/doom/doom1.wad android/settings.gradle; do
-            [ -e "$f" ] || { echo "::error::Нет файла $f. Загрузка папок через сайт GitHub теряет файлы (лимит ~100 за раз): залейте проект одним .zip в корень репозитория"; MISS=1; }
+            [ -e "$f" ] || {
+              echo "::error::Нет файла $f"
+              MISS=1
+            }
           done
           [ -z "$MISS" ]
 
@@ -205,32 +290,51 @@ jobs:
           gradle-version: '8.9'
 
       - name: Принять лицензии Android SDK
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Найти папку Android-проекта
         id: where
         run: |
           S=$(find . -name settings.gradle -path '*android*' -not -path '*/node_modules/*' | head -1)
-          [ -n "$S" ] || { echo "::error::settings.gradle не найден"; find . -maxdepth 3 -type d | head -50; exit 1; }
+
+          [ -n "$S" ] || {
+            echo "::error::settings.gradle не найден"
+            exit 1
+          }
+
           D=$(dirname "$S")
           echo "Android-проект: $D"
           echo "dir=$D" >> "$GITHUB_OUTPUT"
-          ls "$D/../console/doom" || { echo "::error::console/doom/doom1.wad рядом с android/ не найден (APK берёт WAD оттуда)"; exit 1; }
+
+          ls "$D/../console/doom" || {
+            echo "::error::console/doom/doom1.wad не найден"
+            exit 1
+          }
 
       - name: Сборка APK
         shell: bash
         run: |
           set +e
           set -o pipefail
+
           for i in 1 2 3; do
-            gradle -p "${{ steps.where.outputs.dir }}" assembleDebug --stacktrace --console=plain 2>&1 | tee attempt.log
+            gradle -p "${{ steps.where.outputs.dir }}" \
+              assembleDebug --stacktrace --console=plain 2>&1 | tee attempt.log
+
             RC=${PIPESTATUS[0]}
             cat attempt.log >> build.log
+
             [ "$RC" -eq 0 ] && exit 0
-            grep -qE "status code 429|Could not (GET|HEAD)|Could not resolve|timed out|Connection reset" attempt.log || exit "$RC"
-            echo "Сетевой сбой, попытка $i из 3; повтор через 30 с"
+
+            grep -qE \
+              "status code 429|Could not (GET|HEAD)|Could not resolve|timed out|Connection reset" \
+              attempt.log || exit "$RC"
+
+            echo "Сетевой сбой, попытка $i из 3"
             sleep 30
           done
+
           exit 1
 
       - uses: actions/upload-artifact@v4
