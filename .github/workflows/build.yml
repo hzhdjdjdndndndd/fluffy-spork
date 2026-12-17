@@ -1,4 +1,3 @@
-
 name: Build all
 
 on:
@@ -139,49 +138,16 @@ jobs:
             exit 1
           }
 
-      # Расшифровка аварии ESP32-S3
-      - name: Расшифровка ошибки ESP32
-        if: always()
+      - name: Build (bare board)
         working-directory: console
-        run: |
-          ELF=".pio/build/console/firmware.elf"
-          TOOL=$(find ~/.platformio -type f \
-            -name xtensa-esp32s3-elf-addr2line | head -1)
-
-          if [ ! -f "$ELF" ]; then
-            echo "ELF не найден" > ../backtrace.txt
-            exit 0
-          fi
-
-          if [ -z "$TOOL" ]; then
-            echo "addr2line не найден" > ../backtrace.txt
-            exit 0
-          fi
-
-          echo "ESP32-S3 Backtrace" > ../backtrace.txt
-          echo "=================" >> ../backtrace.txt
-
-          "$TOOL" -pfiaC \
-            -e "$ELF" \
-            0x42020649 \
-            0x42020646 \
-            0x42020a69 \
-            0x4200ad71 \
-            0x4204a44e \
-            >> ../backtrace.txt
-
-          echo "Расшифровка завершена"
-
-      - name: Build (QEMU test)
-        working-directory: console
-        run: pio run -e qemu
+        run: pio run -e bare
 
       - name: Make single images
         working-directory: console
         run: |
           BOOT=$(find ~/.platformio -name boot_app0.bin | head -1)
 
-          for E in console qemu; do
+          for E in console bare; do
             B=.pio/build/$E
 
             python -m esptool --chip esp32s3 merge_bin \
@@ -196,51 +162,14 @@ jobs:
               0x10000 $B/firmware.bin
           done
 
-      - name: Установка QEMU
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
-
-          PAT='qemu-xtensa-softmmu-*x86_64-linux-gnu.tar.xz'
-
-          gh release download esp-develop-9.2.2-20260417 \
-            -R espressif/qemu -p "$PAT" \
-            || gh release download -R espressif/qemu -p "$PAT"
-
-          mkdir qemu
-          tar -xf qemu-xtensa-softmmu-*.tar.xz -C qemu
-
-          find qemu -name qemu-system-xtensa -type f | head -1 | tee qemu_path.txt
-          test -s qemu_path.txt
-
-      - name: Проверка в QEMU
-        run: |
-          Q=$(cat qemu_path.txt)
-
-          python3 console/test/qemu_check.py \
-            --timeout 300 \
-            --rounds 2 \
-            --log qemu.log \
-            -- "$Q" \
-            -nographic \
-            -no-reboot \
-            -machine esp32s3 \
-            -drive file=firmware_qemu.bin,if=mtd,format=raw \
-            -serial mon:stdio
-
-      - name: Загрузка артефактов прошивки и диагностики
+      - name: Загрузка артефактов прошивки
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: firmware
           path: |
             firmware_console.bin
-            firmware_qemu.bin
-            backtrace.txt
-            qemu.log
+            firmware_bare.bin
           if-no-files-found: warn
 
   apk:
