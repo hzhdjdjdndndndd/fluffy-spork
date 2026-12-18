@@ -219,25 +219,49 @@ jobs:
             console/.pio/build/${{ matrix.env }}/firmware.map
           if-no-files-found: warn
 
+      # Расшифровка краша: адреса берутся из поля backtrace при ручном запуске (Run workflow)
+      # ИЛИ из файла backtrace.txt в корне репозитория (также console/backtrace.txt, crash/backtrace.txt).
+      # Подходит и сырой вывод "Backtrace: 0x4200ad71:0x3fc9... ", и уже расшифрованный текст.
+      # Адреса совпадают только с прошивкой, собранной из ТОЙ ЖЕ версии кода, на которой был краш.
       - name: Расшифровать backtrace (${{ matrix.env }})
-        if: ${{ inputs.backtrace != '' }}
-        working-directory: console
         env:
-          BT: ${{ inputs.backtrace }}
+          BT_INPUT: ${{ inputs.backtrace }}
         run: |
+          BT="$BT_INPUT"
+          for f in backtrace.txt console/backtrace.txt crash/backtrace.txt; do
+            [ -s "$f" ] && { echo "Читаю $f"; BT="$BT"$'\n'"$(cat "$f")"; }
+          done
+          OUT=backtrace_decoded_${{ matrix.env }}.txt
+          printf '%s\n' "$BT" > backtrace_input_${{ matrix.env }}.txt
+          ADDRS=$(printf '%s' "$BT" | grep -oE '0x4[0-9a-fA-F]{7}' | sort -u | tr '\n' ' ')
+          if [ -z "$ADDRS" ]; then
+            echo "Адресов кода (0x4.......) нет: положите backtrace.txt в корень репозитория или запустите вручную с полем backtrace." | tee "$OUT"
+            exit 0
+          fi
           A2L=$(find ~/.platformio/packages -name 'xtensa-esp32s3-elf-addr2line' | head -1)
           [ -n "$A2L" ] || { echo "::error::addr2line не найден"; exit 1; }
-          ELF=.pio/build/${{ matrix.env }}/firmware.elf
-          ADDRS=$(printf '%s' "$BT" | grep -oE '0x4[0-9a-fA-F]{7}' | sort -u | tr '\n' ' ')
-          [ -n "$ADDRS" ] || { echo "::error::В тексте нет адресов кода 0x4......."; exit 1; }
+          ELF=console/.pio/build/${{ matrix.env }}/firmware.elf
+          [ -s "$ELF" ] || { echo "::error::Нет $ELF"; exit 1; }
           echo "Адреса: $ADDRS"
-          "$A2L" -pfiaC -e "$ELF" $ADDRS | tee /tmp/backtrace_decoded.txt
+          # порядок сохраняем как в исходном тексте (первый адрес — место падения)
+          ORDERED=$(printf '%s' "$BT" | grep -oE '0x4[0-9a-fA-F]{7}' | awk '!s[$0]++' | tr '\n' ' ')
+          "$A2L" -pfiaC -e "$ELF" $ORDERED | tee "$OUT"
           {
             echo '### Backtrace (${{ matrix.env }})'
             echo '```'
-            cat /tmp/backtrace_decoded.txt
+            cat "$OUT"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Загрузка расшифрованного backtrace
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backtrace_${{ matrix.env }}
+          path: |
+            backtrace_decoded_${{ matrix.env }}.txt
+            backtrace_input_${{ matrix.env }}.txt
+          if-no-files-found: warn
 
       - name: Загрузка артефакта прошивки
         uses: actions/upload-artifact@v4
