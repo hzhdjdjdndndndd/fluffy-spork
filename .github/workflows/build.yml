@@ -20,7 +20,9 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
-          if [ -n "$Z" ]; then
+          if [ -e console/platformio.ini ]; then
+            echo "Проект уже распакован в репозитории, архив не трогаем"
+          elif [ -n "$Z" ]; then
             echo "Архив: $Z"
             rm -rf /tmp/unz && mkdir /tmp/unz
             unzip -q -o "$Z" -d /tmp/unz
@@ -77,9 +79,14 @@ jobs:
           if-no-files-found: ignore
 
   build:
+    name: Прошивка (${{ matrix.env }})
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [console, bare]
 
     steps:
       - uses: actions/checkout@v4
@@ -89,7 +96,9 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
-          if [ -n "$Z" ]; then
+          if [ -e console/platformio.ini ]; then
+            echo "Проект уже распакован в репозитории, архив не трогаем"
+          elif [ -n "$Z" ]; then
             echo "Архив: $Z"
             rm -rf /tmp/unz && mkdir /tmp/unz
             unzip -q -o "$Z" -d /tmp/unz
@@ -119,57 +128,57 @@ jobs:
       - name: Install PlatformIO and esptool
         run: pip install platformio esptool
 
-      - name: Build (real board)
+      - name: Какие окружения есть в platformio.ini
         working-directory: console
-        run: pio run -e console
+        run: |
+          grep '^\[env:' platformio.ini
+          grep -q '^\[env:${{ matrix.env }}\]' platformio.ini || {
+            echo "::error::В console/platformio.ini нет окружения ${{ matrix.env }} (в репозитории старые файлы или старый .zip)"
+            exit 1
+          }
+
+      - name: Build (${{ matrix.env }})
+        working-directory: console
+        run: pio run -e ${{ matrix.env }}
 
       - name: Размер прошивки
         working-directory: console
-        run: pio run -e console -t size
+        run: pio run -e ${{ matrix.env }} -t size
 
       - name: Проверка размера раздела factory
         working-directory: console
         run: |
           LIMIT=$((0x680000))
-          SIZE=$(stat -c %s .pio/build/console/firmware.bin)
+          SIZE=$(stat -c %s .pio/build/${{ matrix.env }}/firmware.bin)
           echo "firmware.bin: $SIZE байт из $LIMIT"
           [ "$SIZE" -le "$LIMIT" ] || {
             echo "::error::Прошивка больше раздела factory"
             exit 1
           }
 
-      - name: Build (bare board)
-        working-directory: console
-        run: pio run -e bare
-
-      - name: Make single images
+      - name: Make single image
         working-directory: console
         run: |
           BOOT=$(find ~/.platformio -name boot_app0.bin | head -1)
+          B=.pio/build/${{ matrix.env }}
 
-          for E in console bare; do
-            B=.pio/build/$E
+          python -m esptool --chip esp32s3 merge_bin \
+            -o ../firmware_${{ matrix.env }}.bin \
+            --flash_mode keep \
+            --flash_freq keep \
+            --flash_size keep \
+            --fill-flash-size 16MB \
+            0x0 $B/bootloader.bin \
+            0x8000 $B/partitions.bin \
+            0xe000 $BOOT \
+            0x10000 $B/firmware.bin
 
-            python -m esptool --chip esp32s3 merge_bin \
-              -o ../firmware_$E.bin \
-              --flash_mode keep \
-              --flash_freq keep \
-              --flash_size keep \
-              --fill-flash-size 16MB \
-              0x0 $B/bootloader.bin \
-              0x8000 $B/partitions.bin \
-              0xe000 $BOOT \
-              0x10000 $B/firmware.bin
-          done
-
-      - name: Загрузка артефактов прошивки
+      - name: Загрузка артефакта прошивки
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: firmware
-          path: |
-            firmware_console.bin
-            firmware_bare.bin
+          name: firmware_${{ matrix.env }}
+          path: firmware_${{ matrix.env }}.bin
           if-no-files-found: warn
 
   apk:
@@ -186,7 +195,9 @@ jobs:
         run: |
           Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
 
-          if [ -n "$Z" ]; then
+          if [ -e console/platformio.ini ]; then
+            echo "Проект уже распакован в репозитории, архив не трогаем"
+          elif [ -n "$Z" ]; then
             echo "Архив: $Z"
             rm -rf /tmp/unz && mkdir /tmp/unz
             unzip -q -o "$Z" -d /tmp/unz
