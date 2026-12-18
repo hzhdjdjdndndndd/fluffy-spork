@@ -70,6 +70,19 @@ jobs:
           printf '#include "minigames.h"\nint main(){ mini::netPong = 1; return mini::solo(0).over(); }\n' > /tmp/linkt.cpp
           g++ -std=gnu++11 -Isrc /tmp/linkt.cpp /tmp/mg.o -o /tmp/linkt
 
+      - name: Проигрыватель музыки (MP3/WAV)
+        run: |
+          sudo apt-get install -y -qq ffmpeg
+          g++ -std=gnu++11 -O1 -Isrc test/player_test.cpp -o /tmp/player_test
+          cd /tmp
+          ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=440:duration=3:sample_rate=44100" -ac 2 -id3v2_version 3 a44.mp3
+          ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=880:duration=3:sample_rate=48000" -ac 2 c48.mp3
+          ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=700:duration=3:sample_rate=22050" -ac 1 f22.wav
+          ./player_test mp3 a44.mp3 440 3
+          ./player_test mp3 c48.mp3 880 3
+          ./player_test wav f22.wav 700 3
+          ./player_test mp3 a44.mp3 440 3 20000
+
       - name: Doom, раскладка и масштаб ввода
         run: |
           g++ -std=gnu++11 -Isrc -Ilib/doomgeneric/src test/doom_input_test.cpp -o /tmp/doom_input_test
