@@ -14,15 +14,24 @@ jobs:
         working-directory: console
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Распаковать проект из .zip
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
-          Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
-          if [ -e console/platformio.ini ]; then
-            echo "Проект уже распакован в репозитории, архив не трогаем"
-          elif [ -n "$Z" ]; then
+          # если в репозитории несколько .zip, берём тот, что загружен последним (по коммиту)
+          Z=
+          T=0
+          for f in *.zip; do
+            [ -e "$f" ] || continue
+            C=$(git log -1 --format=%ct -- "$f" 2>/dev/null || echo 0)
+            [ -n "$C" ] || C=0
+            if [ -z "$Z" ] || [ "$C" -ge "$T" ]; then Z=$f; T=$C; fi
+          done
+
+          if [ -n "$Z" ]; then
             echo "Архив: $Z"
             rm -rf /tmp/unz && mkdir /tmp/unz
             unzip -q -o "$Z" -d /tmp/unz
@@ -90,15 +99,24 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Распаковать проект из .zip
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
-          Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
-          if [ -e console/platformio.ini ]; then
-            echo "Проект уже распакован в репозитории, архив не трогаем"
-          elif [ -n "$Z" ]; then
+          # если в репозитории несколько .zip, берём тот, что загружен последним (по коммиту)
+          Z=
+          T=0
+          for f in *.zip; do
+            [ -e "$f" ] || continue
+            C=$(git log -1 --format=%ct -- "$f" 2>/dev/null || echo 0)
+            [ -n "$C" ] || C=0
+            if [ -z "$Z" ] || [ "$C" -ge "$T" ]; then Z=$f; T=$C; fi
+          done
+
+          if [ -n "$Z" ]; then
             echo "Архив: $Z"
             rm -rf /tmp/unz && mkdir /tmp/unz
             unzip -q -o "$Z" -d /tmp/unz
@@ -188,16 +206,24 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Распаковать проект из .zip
         shell: bash
         working-directory: ${{ github.workspace }}
         run: |
-          Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
+          # если в репозитории несколько .zip, берём тот, что загружен последним (по коммиту)
+          Z=
+          T=0
+          for f in *.zip; do
+            [ -e "$f" ] || continue
+            C=$(git log -1 --format=%ct -- "$f" 2>/dev/null || echo 0)
+            [ -n "$C" ] || C=0
+            if [ -z "$Z" ] || [ "$C" -ge "$T" ]; then Z=$f; T=$C; fi
+          done
 
-          if [ -e console/platformio.ini ]; then
-            echo "Проект уже распакован в репозитории, архив не трогаем"
-          elif [ -n "$Z" ]; then
+          if [ -n "$Z" ]; then
             echo "Архив: $Z"
             rm -rf /tmp/unz && mkdir /tmp/unz
             unzip -q -o "$Z" -d /tmp/unz
