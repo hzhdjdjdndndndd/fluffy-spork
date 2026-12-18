@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      backtrace:
+        description: 'Текст краша из serial (Backtrace: 0x4037...:0x3fc9... или PC : 0x42...)'
+        required: false
+        default: ''
 
 jobs:
   tests:
@@ -203,6 +208,36 @@ jobs:
             0x8000 $B/partitions.bin \
             0xe000 $BOOT \
             0x10000 $B/firmware.bin
+
+      - name: Сохранить ELF и map для расшифровки крашей
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: debug_${{ matrix.env }}
+          path: |
+            console/.pio/build/${{ matrix.env }}/firmware.elf
+            console/.pio/build/${{ matrix.env }}/firmware.map
+          if-no-files-found: warn
+
+      - name: Расшифровать backtrace (${{ matrix.env }})
+        if: ${{ inputs.backtrace != '' }}
+        working-directory: console
+        env:
+          BT: ${{ inputs.backtrace }}
+        run: |
+          A2L=$(find ~/.platformio/packages -name 'xtensa-esp32s3-elf-addr2line' | head -1)
+          [ -n "$A2L" ] || { echo "::error::addr2line не найден"; exit 1; }
+          ELF=.pio/build/${{ matrix.env }}/firmware.elf
+          ADDRS=$(printf '%s' "$BT" | grep -oE '0x4[0-9a-fA-F]{7}' | sort -u | tr '\n' ' ')
+          [ -n "$ADDRS" ] || { echo "::error::В тексте нет адресов кода 0x4......."; exit 1; }
+          echo "Адреса: $ADDRS"
+          "$A2L" -pfiaC -e "$ELF" $ADDRS | tee /tmp/backtrace_decoded.txt
+          {
+            echo '### Backtrace (${{ matrix.env }})'
+            echo '```'
+            cat /tmp/backtrace_decoded.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Загрузка артефакта прошивки
         uses: actions/upload-artifact@v4
