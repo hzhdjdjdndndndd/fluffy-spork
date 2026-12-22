@@ -1,5 +1,5 @@
 name: Build all
- 
+
 on:
   push:
   pull_request:
@@ -9,7 +9,7 @@ on:
         description: 'Текст краша из serial (Backtrace: 0x4037...:0x3fc9... или PC : 0x42...)'
         required: false
         default: ''
- 
+
 jobs:
   tests:
     name: Тесты (на компьютере, без железа)
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
- 
+
       - name: Распаковать проект из .zip
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -35,7 +35,7 @@ jobs:
             [ -n "$C" ] || C=0
             if [ -z "$Z" ] || [ "$C" -ge "$T" ]; then Z=$f; T=$C; fi
           done
- 
+
           if [ -n "$Z" ]; then
             echo "Архив: $Z"
             rm -rf /tmp/unz && mkdir /tmp/unz
@@ -44,7 +44,7 @@ jobs:
             [ -n "$P" ] || { echo "::error::В архиве нет console/platformio.ini"; exit 1; }
             cp -a "$(dirname "$(dirname "$P")")"/. .
           fi
- 
+
           MISS=
           for f in console/platformio.ini console/test/doom_input_test.cpp console/doom/doom1.wad android/settings.gradle; do
             [ -e "$f" ] || {
@@ -53,28 +53,28 @@ jobs:
             }
           done
           [ -z "$MISS" ]
- 
+
       - name: Игровая логика
         run: |
           g++ -std=c++17 -Isrc test/host_test.cpp src/game.cpp -o /tmp/host_test
           /tmp/host_test
- 
+
       - name: Мини-игры
         run: |
-          g++ -std=gnu++11 -O1 -Wall -Wextra -Isrc test/mini_test.cpp -o /tmp/mini_test
+          g++ -std=gnu++11 -O1 -Wall -Wextra -Isrc test/mini_test.cpp src/segario.cpp -o /tmp/mini_test
           /tmp/mini_test /tmp
- 
+
       - name: Синтезатор звуков
         run: |
           g++ -std=gnu++11 -O1 -Wall -Wextra -Isrc test/synth_test.cpp src/synth.cpp -o /tmp/synth_test
           /tmp/synth_test /tmp
- 
+
       - name: Раздельная компоновка
         run: |
           g++ -std=gnu++11 -Isrc -c src/minigames.cpp -o /tmp/mg.o
           printf '#include "minigames.h"\nint main(){ mini::netPong = 1; return mini::solo(0).over(); }\n' > /tmp/linkt.cpp
-          g++ -std=gnu++11 -Isrc /tmp/linkt.cpp /tmp/mg.o -o /tmp/linkt
- 
+          g++ -std=gnu++11 -Isrc /tmp/linkt.cpp /tmp/mg.o src/segario.cpp -o /tmp/linkt
+
       - name: Проигрыватель музыки (MP3/WAV)
         run: |
           sudo apt-get install -y -qq ffmpeg
@@ -87,15 +87,15 @@ jobs:
           ./player_test mp3 c48.mp3 880 3
           ./player_test wav f22.wav 700 3
           ./player_test mp3 a44.mp3 440 3 20000
- 
+
       - name: Doom, раскладка и масштаб ввода
         run: |
           g++ -std=gnu++11 -Isrc -Ilib/doomgeneric/src test/doom_input_test.cpp -o /tmp/doom_input_test
           /tmp/doom_input_test
- 
+
       - name: Doom, движок и порт
         run: bash test/doom_host.sh doom/doom1.wad /tmp/doom_shots
- 
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -104,7 +104,7 @@ jobs:
             /tmp/doom_shots
             /tmp/*.ppm
           if-no-files-found: ignore
- 
+
   build:
     name: Прошивка (${{ matrix.env }})
     needs: tests
@@ -114,12 +114,12 @@ jobs:
       fail-fast: false
       matrix:
         env: [console, bare]
- 
+
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
- 
+
       - name: Распаковать проект из .zip
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -133,7 +133,7 @@ jobs:
             [ -n "$C" ] || C=0
             if [ -z "$Z" ] || [ "$C" -ge "$T" ]; then Z=$f; T=$C; fi
           done
- 
+
           if [ -n "$Z" ]; then
             echo "Архив: $Z"
             rm -rf /tmp/unz && mkdir /tmp/unz
@@ -142,7 +142,7 @@ jobs:
             [ -n "$P" ] || { echo "::error::В архиве нет console/platformio.ini"; exit 1; }
             cp -a "$(dirname "$(dirname "$P")")"/. .
           fi
- 
+
           MISS=
           for f in console/platformio.ini console/test/doom_input_test.cpp console/doom/doom1.wad android/settings.gradle; do
             [ -e "$f" ] || {
@@ -151,19 +151,19 @@ jobs:
             }
           done
           [ -z "$MISS" ]
- 
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
- 
+
       - uses: actions/cache@v4
         with:
           path: ~/.platformio
           key: pio-${{ hashFiles('console/platformio.ini') }}
- 
+
       - name: Install PlatformIO and esptool
         run: pip install platformio esptool
- 
+
       - name: Какие окружения есть в platformio.ini
         working-directory: console
         run: |
@@ -172,15 +172,15 @@ jobs:
             echo "::error::В console/platformio.ini нет окружения ${{ matrix.env }} (в репозитории старые файлы или старый .zip)"
             exit 1
           }
- 
+
       - name: Build (${{ matrix.env }})
         working-directory: console
         run: pio run -e ${{ matrix.env }}
- 
+
       - name: Размер прошивки
         working-directory: console
         run: pio run -e ${{ matrix.env }} -t size
- 
+
       - name: Проверка размера раздела factory
         working-directory: console
         run: |
@@ -191,13 +191,13 @@ jobs:
             echo "::error::Прошивка больше раздела factory"
             exit 1
           }
- 
+
       - name: Make single image
         working-directory: console
         run: |
           BOOT=$(find ~/.platformio -name boot_app0.bin | head -1)
           B=.pio/build/${{ matrix.env }}
- 
+
           python -m esptool --chip esp32s3 merge_bin \
             -o ../firmware_${{ matrix.env }}.bin \
             --flash_mode keep \
@@ -208,7 +208,7 @@ jobs:
             0x8000 $B/partitions.bin \
             0xe000 $BOOT \
             0x10000 $B/firmware.bin
- 
+
       - name: Сохранить ELF и map для расшифровки крашей
         uses: actions/upload-artifact@v4
         if: always()
@@ -218,7 +218,7 @@ jobs:
             console/.pio/build/${{ matrix.env }}/firmware.elf
             console/.pio/build/${{ matrix.env }}/firmware.map
           if-no-files-found: warn
- 
+
       # Расшифровка краша: Actions -> Build all -> Run workflow -> вставить текст в поле backtrace.
       # Подходит и сырой вывод "Backtrace: 0x4200ad71:0x3fc9... ", и уже расшифрованный текст.
       # Адреса совпадают только с прошивкой, собранной из ТОЙ ЖЕ версии кода, на которой был краш.
@@ -249,7 +249,7 @@ jobs:
             cat "$OUT"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
- 
+
       - name: Загрузка расшифрованного backtrace
         uses: actions/upload-artifact@v4
         if: always()
@@ -259,7 +259,7 @@ jobs:
             backtrace_decoded_${{ matrix.env }}.txt
             backtrace_input_${{ matrix.env }}.txt
           if-no-files-found: warn
- 
+
       - name: Загрузка артефакта прошивки
         uses: actions/upload-artifact@v4
         if: always()
@@ -267,17 +267,17 @@ jobs:
           name: firmware_${{ matrix.env }}
           path: firmware_${{ matrix.env }}.bin
           if-no-files-found: warn
- 
+
   apk:
     name: Android APK (Doom на 2 телефонах)
     runs-on: ubuntu-latest
     timeout-minutes: 30
- 
+
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
- 
+
       - name: Распаковать проект из .zip
         shell: bash
         working-directory: ${{ github.workspace }}
@@ -291,21 +291,21 @@ jobs:
             [ -n "$C" ] || C=0
             if [ -z "$Z" ] || [ "$C" -ge "$T" ]; then Z=$f; T=$C; fi
           done
- 
+
           if [ -n "$Z" ]; then
             echo "Архив: $Z"
             rm -rf /tmp/unz && mkdir /tmp/unz
             unzip -q -o "$Z" -d /tmp/unz
- 
+
             P=$(find /tmp/unz -name platformio.ini -not -path '*/lib/*' | head -1)
             [ -n "$P" ] || {
               echo "::error::В архиве нет console/platformio.ini"
               exit 1
             }
- 
+
             cp -a "$(dirname "$(dirname "$P")")"/. .
           fi
- 
+
           MISS=
           for f in console/platformio.ini console/test/doom_input_test.cpp console/doom/doom1.wad android/settings.gradle; do
             [ -e "$f" ] || {
@@ -314,72 +314,71 @@ jobs:
             }
           done
           [ -z "$MISS" ]
- 
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
- 
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
- 
+
       - name: Принять лицензии Android SDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
- 
+
       - name: Найти папку Android-проекта
         id: where
         run: |
           S=$(find . -name settings.gradle -path '*android*' -not -path '*/node_modules/*' | head -1)
- 
+
           [ -n "$S" ] || {
             echo "::error::settings.gradle не найден"
             exit 1
           }
- 
+
           D=$(dirname "$S")
           echo "Android-проект: $D"
           echo "dir=$D" >> "$GITHUB_OUTPUT"
- 
+
           ls "$D/../console/doom" || {
             echo "::error::console/doom/doom1.wad не найден"
             exit 1
           }
- 
+
       - name: Сборка APK
         shell: bash
         run: |
           set +e
           set -o pipefail
- 
+
           for i in 1 2 3; do
             gradle -p "${{ steps.where.outputs.dir }}" \
               assembleDebug --stacktrace --console=plain 2>&1 | tee attempt.log
- 
+
             RC=${PIPESTATUS[0]}
             cat attempt.log >> build.log
- 
+
             [ "$RC" -eq 0 ] && exit 0
- 
+
             grep -qE \
               "status code 429|Could not (GET|HEAD)|Could not resolve|timed out|Connection reset" \
               attempt.log || exit "$RC"
- 
+
             echo "Сетевой сбой, попытка $i из 3"
             sleep 30
           done
- 
+
           exit 1
- 
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: apk-build-log
           path: build.log
- 
+
       - uses: actions/upload-artifact@v4
         with:
           name: console-cast-apk
           path: ${{ steps.where.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
- 
